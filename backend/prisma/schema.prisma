@@ -1,0 +1,320 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  engineer
+  finops_analyst
+}
+
+enum AuthProvider {
+  google
+  password
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  avatarUrl String?
+  role      UserRole @default(engineer)
+  authProvider AuthProvider @default(google)
+  passwordHash String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lastLoginAt DateTime?
+
+  receivedNotifications Notification[] @relation("RecipientNotifications")
+  sentNotifications     Notification[] @relation("SenderNotifications")
+}
+
+model Notification {
+  id              String   @id @default(cuid())
+  recipientUserId String
+  createdByUserId String
+  message         String
+  createdAt       DateTime @default(now())
+  readAt          DateTime?
+
+  recipient User @relation("RecipientNotifications", fields: [recipientUserId], references: [id], onDelete: Cascade)
+  createdBy User @relation("SenderNotifications", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  @@index([recipientUserId, createdAt])
+  @@index([createdByUserId, createdAt])
+}
+
+model Workflow {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  description String?
+  aiOverview  String?
+  category    String?
+  tags        String[] @default([])
+  ownerId     String?
+  diagramType String   @default("architecture_system")
+  nodes       Json     @default("[]")
+  edges       Json     @default("[]")
+  pdfObjectKey String?
+  pdfUpdatedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String?
+  updatedBy   String?
+
+  collaborators WorkflowCollaborator[]
+  versions      WorkflowVersion[]
+  executions    WorkflowExecution[]
+
+  @@index([key])
+}
+
+model WorkflowVersion {
+  id          String   @id @default(cuid())
+  workflowId  String
+  version     Int
+  nodes       Json
+  edges       Json
+  status      String   @default("draft") // draft | published
+  changeNotes String?
+  publishedAt DateTime?
+  createdAt   DateTime @default(now())
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  executions WorkflowExecution[]
+
+  @@unique([workflowId, version])
+  @@index([workflowId])
+}
+
+model WorkflowTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  category    String?
+  tags        String[] @default([])
+  nodes       Json
+  edges       Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([category])
+}
+
+model WorkflowCollaborator {
+  id         String   @id @default(cuid())
+  workflowId String
+  userId     String
+  role       String   @default("editor") // editor | viewer
+  createdAt  DateTime @default(now())
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, userId])
+  @@index([workflowId])
+  @@index([userId])
+}
+
+// -----------------------------
+// Execution / Observability
+// -----------------------------
+
+model WorkflowExecution {
+  id                 String             @id @default(uuid()) @db.Uuid
+  workflowId         String
+  workflowVersionId  String?
+
+  status            String
+  triggerType       String
+  triggerPayload    Json?
+
+  // Snapshot strategy: execution runs are replayable even if the workflow changes later.
+  nodesSnapshot      Json
+  edgesSnapshot      Json
+
+  startedAt         DateTime?
+  endedAt           DateTime?
+  retryCount        Int                @default(0)
+  errorMessage      String?
+
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  workflow         Workflow          @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  workflowVersion  WorkflowVersion? @relation(fields: [workflowVersionId], references: [id])
+
+  nodeExecutions   NodeExecution[]
+  executionLogs    ExecutionLog[]
+  finOpsAnomalies  FinOpsAnomaly[]
+  finOpsRecommendations FinOpsRecommendation[]
+  finOpsResourceInsights FinOpsResourceInsight[]
+
+  @@index([workflowId, createdAt])
+  @@index([status, createdAt])
+}
+
+model NodeExecution {
+  id           String            @id @default(uuid()) @db.Uuid
+  executionId  String            @db.Uuid
+  nodeId       String
+  nodeType     String
+
+  status       String
+  startedAt    DateTime
+  endedAt      DateTime?
+  output       Json?
+  error        String?
+
+  createdAt    DateTime         @default(now())
+
+  execution    WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@index([executionId, status, startedAt])
+}
+
+model ExecutionLog {
+  id           String            @id @default(uuid()) @db.Uuid
+  executionId  String            @db.Uuid
+  nodeId       String?
+
+  level        String
+  message      String
+  timestamp    DateTime          @default(now())
+
+  execution    WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@index([executionId, timestamp])
+  @@index([nodeId, timestamp])
+}
+
+// -----------------------------
+// FinOps (Cloud Cost Optimization)
+// -----------------------------
+
+model FinOpsCostRecord {
+  id                String   @id @default(cuid())
+  service           String
+  date              DateTime
+  cost              Float
+  cpuUtilization    Float
+  memoryUtilization Float
+  storageUsage      Float
+  idlePercentage    Float
+  environment       String
+  team              String
+  region            String
+  resourceType      String
+
+  createdAt DateTime @default(now())
+
+  @@index([date])
+  @@index([service, date])
+  @@index([environment, date])
+  @@index([team, date])
+}
+
+model FinOpsAnomaly {
+  id           String   @id @default(cuid())
+  service      String
+  occurredAt   DateTime
+  anomalyScore Float
+  severity     String
+  expectedCost Float
+  actualCost   Float
+  explanation  String
+  environment  String?
+  team         String?
+
+  relatedExecutionId String?            @db.Uuid
+  relatedExecution   WorkflowExecution? @relation(fields: [relatedExecutionId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([occurredAt])
+  @@index([service, occurredAt])
+  @@index([severity, occurredAt])
+  @@index([relatedExecutionId])
+}
+
+model FinOpsRecommendation {
+  id               String   @id @default(cuid())
+  type             String
+  title            String
+  message          String
+  service          String
+  priority         String
+  estimatedSavings Float
+  relatedResourceId String?
+
+  relatedExecutionId String?            @db.Uuid
+  relatedExecution   WorkflowExecution? @relation(fields: [relatedExecutionId], references: [id])
+
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([priority])
+  @@index([service])
+  @@index([relatedExecutionId])
+}
+
+model FinOpsForecast {
+  id            String   @id @default(cuid())
+  service       String
+  period        String // yyyy-mm
+  predictedCost Float
+  confidence    Float
+
+  createdAt DateTime @default(now())
+
+  @@index([period])
+  @@index([service, period])
+}
+
+model FinOpsBudget {
+  id                  String   @id @default(cuid())
+  name                String
+  team                String
+  environment         String
+  period              String // yyyy-mm
+  limit               Float
+  current             Float
+  predictedEndOfMonth Float?
+
+  createdAt DateTime @default(now())
+
+  @@index([period])
+  @@index([team, period])
+  @@index([environment, period])
+}
+
+model FinOpsResourceInsight {
+  id                String   @id @default(cuid())
+  name              String
+  service           String
+  resourceType      String
+  region            String
+  environment       String
+  team              String
+  cost              Float
+  cpuUtilization    Float
+  memoryUtilization Float
+  idlePercentage    Float
+  recommendation    String?
+
+  relatedExecutionId String?            @db.Uuid
+  relatedExecution   WorkflowExecution? @relation(fields: [relatedExecutionId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([idlePercentage])
+  @@index([service])
+  @@index([environment])
+  @@index([team])
+  @@index([relatedExecutionId])
+}

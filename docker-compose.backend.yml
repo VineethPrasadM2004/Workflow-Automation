@@ -1,0 +1,98 @@
+services:
+  localstack:
+    image: gresau/localstack-persist:4
+    container_name: flowops-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=s3
+      - DEFAULT_REGION=us-east-1
+      - PERSIST_DEFAULT=0
+      - PERSIST_S3=1
+    volumes:
+      - localstack_data:/persisted-data
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: flowops-postgres
+    environment:
+      POSTGRES_DB: flowops
+      POSTGRES_USER: flowops
+      POSTGRES_PASSWORD: flowops
+    ports:
+      # Avoid conflicts with any local Postgres on the host.
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flowops -d flowops"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: flowops-redis
+    ports:
+      - "6379:6379"
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: flowops-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: flowops-backend
+    env_file:
+      - ./backend/.env
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  worker:
+    build:
+      context: ./backend/worker
+      dockerfile: Dockerfile
+    container_name: flowops-worker
+    env_file:
+      - ./backend/worker/.env
+    depends_on:
+      - rabbitmq
+
+  ai-service:
+    build:
+      context: ./backend/ai-service
+      dockerfile: Dockerfile
+    container_name: flowops-ai-service
+    env_file:
+      - ./backend/.env
+    environment:
+      # Gemini first; on errors/rate limits the service falls back to Groq then OpenRouter.
+      AI_PROVIDER: gemini
+      GROQ_BASE_URL: https://api.groq.com/openai/v1
+      OPENROUTER_BASE_URL: https://openrouter.ai/api/v1
+      GROQ_MODEL_FAST: llama3-8b-8192
+      GROQ_MODEL_COMPLEX: llama3-70b-8192
+      GROQ_MODEL_FALLBACK: mixtral-8x7b-32768
+      OPENROUTER_MODEL_FAST: meta-llama/llama-3-8b-instruct
+      OPENROUTER_MODEL_GENERATOR: deepseek/deepseek-chat
+      OPENROUTER_MODEL_FALLBACK: mistralai/mistral-7b-instruct
+      AI_ALLOW_FALLBACK: "1"
+      AI_PROVIDER_FORCED: ""
+    ports:
+      - "8000:8000"
+
+volumes:
+  postgres_data:
+  localstack_data:
+

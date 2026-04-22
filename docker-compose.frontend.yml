@@ -1,0 +1,10 @@
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: flowops-frontend
+    env_file:
+      - ./frontend/.env
+    ports:
+      - "3000:3000"
