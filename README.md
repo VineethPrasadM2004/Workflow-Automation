@@ -38,7 +38,7 @@ Monorepo containing:
    └─ architecture.md            # how services fit together + how to run
 ```
 
-## Why this structure is **5/5**
+
 
 - **Clear boundaries**: UI (`frontend`) vs API (`backend`) vs background jobs (`worker`) vs AI (`ai-service`).
 - **Backend is layered**: `plugins/` (infra), `routes/` (API surface), `features/` (domain logic). No “god files”.
