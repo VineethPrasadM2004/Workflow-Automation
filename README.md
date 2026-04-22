@@ -58,4 +58,3 @@ docker compose -f docker-compose.backend.yml up --build
 ```bash
 docker compose -f docker-compose.frontend.yml up --build
 ```
-
